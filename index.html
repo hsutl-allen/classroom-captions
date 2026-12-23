@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>課堂即時字幕測試</title>
+<meta name="description" content="對著麥克風講中文，即時顯示中文、英文和韓文字幕的測試網頁。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#0d0f12;--panel:#1b1f25;--line:#3a424d;--text:#fff;--dim:#a9b3be;--go:#1f8a55;--stop:#c23b34;--fs:34px}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 "Segoe UI","Microsoft JhengHei","Malgun Gothic","Noto Sans CJK TC",sans-serif;min-height:100vh;display:flex;flex-direction:column;overflow-x:clip}
+button,select,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;min-height:44px;padding:8px 14px}
+button,select,summary,label{cursor:pointer}
+:focus-visible{outline:3px solid #7cc4ff;outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line)}
+header label{display:flex;gap:6px;align-items:center;min-height:44px}
+input[type=checkbox]{width:18px;height:18px}
+#go{background:var(--go);border-color:var(--go);font-weight:700;min-width:120px}
+#go.on{background:var(--stop);border-color:var(--stop)}
+#msg{margin:0;padding:10px 18px;color:var(--dim)}
+#msg.bad{color:#ffaaa2}
+#note{margin:0;padding:0 18px 10px;font-size:14px}
+#stage{flex:1;display:flex;flex-direction:column}
+#stage:empty::after{content:"字幕正在浮動視窗中顯示";padding:40px 18px;color:var(--dim)}
+#cap{flex:1;display:flex;flex-direction:column;background:#000}
+#cap section{flex:1;padding:12px 18px;border-bottom:1px solid #23282f;display:flex;flex-direction:column;min-height:120px}
+#cap h2{margin:0;font-size:14px;font-weight:600;color:var(--dim)}
+.txt{flex:1;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;font-size:var(--fs);line-height:1.4;max-height:calc(var(--fs)*4.2)}
+.txt p{margin:0;overflow-wrap:anywhere}
+.old{color:#b4bcc5}
+.tmp{color:#8b96a2}
+details{padding:12px 18px;border-top:1px solid var(--line)}
+summary{font-weight:600;min-height:32px}
+#script{font-size:21px;line-height:1.9;max-width:46em}
+#score{white-space:pre-line}
+textarea{width:100%;min-height:170px;resize:vertical}
+.hint{color:var(--dim)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <button id="go">開始</button>
+  <label><input type="checkbox" id="ko">韓文</label>
+  <label><input type="checkbox" id="zh" checked>中文</label>
+  <select id="size" aria-label="字體大小">
+    <option value="24">字小</option><option value="34" selected>字中</option><option value="46">字大</option><option value="60">字特大</option>
+  </select>
+  <button id="pip">浮動字幕</button>
+  <button id="copy">複製全部文字</button>
+  <button id="clear">清除</button>
+</header>
+<p id="msg" role="status">請用電腦版 Chrome 開啟。按「開始」，允許麥克風後就可以講話。</p>
+<p class="hint" id="note">測試版。語音由 Chrome 內建功能辨識，聲音通常會送到 Google；這個網頁本身不會儲存聲音或文字。請不要說出個人資料。</p>
+<div id="stage">
+<main id="cap">
+  <section id="r-zh"><h2>中文</h2><div class="txt" id="t-zh"></div></section>
+  <section id="r-en"><h2>English</h2><div class="txt" id="t-en"></div></section>
+  <section id="r-ko" hidden><h2>한국어</h2><div class="txt" id="t-ko"></div></section>
+</main>
+</div>
+<details open>
+  <summary>試講稿與評分</summary>
+  <p id="script"></p>
+  <p><button id="grade">幫這次結果評分</button> <span class="hint">先按「清除」，唸完整段，按「停止」後再評分。</span></p>
+  <p id="score" role="status"></p>
+</details>
+<details>
+  <summary>術語表</summary>
+  <p class="hint">一行一個：中文=英文=韓文。常聽錯的字可以寫：錯字&gt;正字。改完後重新按「開始」才會生效。韓文是暫譯，正式使用前請懂韓文的人確認。</p>
+  <textarea id="gloss" aria-label="術語表" spellcheck="false"></textarea>
+</details>
+<script>
+{
+'use strict';
+let pip=null;
+const $=id=>document.getElementById(id)||(pip&&pip.document.getElementById(id));
+const store={get(k,d){try{return localStorage.getItem(k)??d}catch{return d}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+const SCRIPT='各位同學好，歡迎來到佛光大學。今天我們要介紹低軌衛星通訊。低軌衛星的高度大約在五百到兩千公里，跟同步衛星比起來，傳輸延遲比較低。不過因為衛星移動速度很快，地面站必須不斷切換訊號，這個過程叫做「換手」。下禮拜三之前，請把作業上傳到數位學習平台，遲交的話會扣十分。';
+const TERMS=['佛光大學','低軌衛星','同步衛星','傳輸延遲','地面站','換手','兩千公里','數位學習平台'];
+const GLOSS=`佛光大學=Fo Guang University=불광대학교
+低軌衛星=low Earth orbit satellite=저궤도 위성
+同步衛星=geostationary satellite=정지궤도 위성
+地面站=ground station=지상국
+換手=handover=핸드오버
+數位學習平台=e-learning platform=이러닝 플랫폼`;
+$('script').textContent=SCRIPT;
+$('gloss').value=store.get('gloss',GLOSS);
+
+/* 字幕狀態：done 是定稿，tmp 是還在變動的字 */
+const L={};const reset=()=>{for(const k of ['zh','en','ko'])L[k]={done:[],tmp:''};};reset();
+function msg(t,bad){$('msg').textContent=t;$('msg').className=bad?'bad':'';}
+function render(){
+  for(const k in L){
+    const box=$('t-'+k);box.textContent='';
+    const add=(t,c)=>{const p=box.ownerDocument.createElement('p');p.textContent=t;p.className=c;box.append(p);};
+    const last=L[k].done.slice(-3);
+    last.forEach((t,i)=>add(t,L[k].tmp||i<last.length-1?'old':''));
+    if(L[k].tmp)add(L[k].tmp,'tmp');
+  }
+}
+
+/* 術語表 */
+let terms=[],fixes=[];
+function loadGloss(){
+  terms=[];fixes=[];
+  for(const line of $('gloss').value.split(/\r?\n/)){
+    const f=line.match(/^\s*([^=>]+?)\s*>\s*([^=>]+?)\s*$/);
+    if(f){fixes.push([f[1],f[2]]);continue;}
+    const [z,e,k]=line.split('=').map(x=>x.trim());
+    if(z&&(e||k))terms.push({zh:z,en:e||'',ko:k||''});
+  }
+  terms.sort((a,b)=>b.zh.length-a.zh.length);
+  store.set('gloss',$('gloss').value);
+}
+const fix=t=>fixes.reduce((s,[a,b])=>s.split(a).join(b),t);
+const preTerm=(t,to)=>terms.reduce((s,x)=>x[to]?s.split(x.zh).join(' '+x[to]+' '):s,t).trim();
+
+/* 翻譯 */
+let running=false,run=0,rec=null,lastHeard=0,lastTmp=0,idle=0;
+const tr={},busy={},queue={en:[],ko:[]},pend={en:null,ko:null};
+const wanted=()=>$('ko').checked?['en','ko']:['en'];
+function translator(to){
+  if(tr[to])return tr[to];
+  if(!('Translator' in self))return Promise.reject(new Error('unsupported'));
+  tr[to]=Translator.create({sourceLanguage:'zh-Hant',targetLanguage:to,monitor(m){m.addEventListener('downloadprogress',e=>{if(e.loaded<1)msg('第一次使用，正在下載翻譯語言包 '+Math.round(e.loaded*100)+'%');});}});
+  tr[to].catch(()=>{delete tr[to];});
+  return tr[to];
+}
+async function pump(to,id){
+  if(busy[to])return;busy[to]=true;
+  try{
+    while(id===run&&(queue[to].length||pend[to]!==null)){
+      const final=queue[to].length>0,src=final?queue[to].shift():pend[to];
+      if(!final)pend[to]=null;
+      const out=await (await translator(to)).translate(preTerm(src,to));
+      if(id!==run)break;
+      if(final){L[to].done.push(out);L[to].tmp='';}else if(!queue[to].length&&L.zh.tmp)L[to].tmp=out;
+      render();
+    }
+  }catch(e){
+    queue[to]=[];pend[to]=null;
+    msg('自動翻譯不能用，只顯示中文。請改用電腦版 Chrome，並更新到最新版。',true);
+  }finally{busy[to]=false;if(id===run&&queue[to].length)pump(to,id);}
+}
+function finalZh(t,id){
+  L.zh.done.push(t);
+  for(const k of wanted()){pend[k]=null;queue[k].push(t);pump(k,id);}
+}
+
+/* 語音辨識 */
+function listen(id){
+  const SR=self.SpeechRecognition||self.webkitSpeechRecognition;
+  if(!SR){stop();msg('這個瀏覽器不支援語音辨識，請改用電腦版 Chrome。',true);return;}
+  rec=new SR();rec.lang='zh-TW';rec.continuous=true;rec.interimResults=true;
+  let fatal=false,heard=false;
+  rec.onstart=()=>{if(id===run&&!heard)msg('聆聽中，請開始講話。');};
+  rec.onspeechstart=()=>{heard=true;if(id===run)msg('聆聽中，有收到聲音。');};
+  rec.onresult=e=>{
+    if(id!==run)return;lastHeard=Date.now();let tmp='';
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const t=fix(e.results[i][0].transcript).trim();if(!t)continue;
+      if(e.results[i].isFinal)finalZh(t,id);else tmp+=t;
+    }
+    L.zh.tmp=tmp;
+    if(tmp&&Date.now()-lastTmp>500){lastTmp=Date.now();for(const k of wanted()){pend[k]=tmp;pump(k,id);}}
+    render();
+  };
+  rec.onerror=e=>{
+    if(id!==run)return;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){fatal=true;stop();msg('麥克風沒有被允許。按網址列左邊的圖示，把麥克風改成「允許」，再按「開始」。',true);}
+    else if(e.error==='audio-capture'){fatal=true;stop();msg('找不到麥克風，請重新插上後再按「開始」。',true);}
+    else if(e.error==='network')msg('連不上 Google 語音辨識，正在重試。請檢查網路。',true);
+  };
+  /* Chrome 會不定時自己中斷：保留還沒定稿的字，再自動接回去 */
+  rec.onend=()=>{
+    if(id!==run||fatal||!running)return;
+    if(L.zh.tmp){const t=L.zh.tmp;L.zh.tmp='';finalZh(t,id);render();}
+    setTimeout(()=>{if(id===run&&running)try{rec.start();}catch{}},150);
+  };
+  rec.start();
+}
+function start(){
+  const id=++run;running=true;loadGloss();lastHeard=Date.now();
+  for(const k in L)L[k].tmp='';for(const k of ['en','ko']){queue[k]=[];pend[k]=null;}
+  $('go').textContent='停止';$('go').classList.add('on');$('ko').disabled=true;
+  msg('正在啟動…');
+  wanted().forEach(k=>translator(k).catch(()=>{})); /* 語言包只能在按下按鈕時開始下載 */
+  listen(id);
+  clearInterval(idle);idle=setInterval(()=>{if(running&&Date.now()-lastHeard>600000){stop();msg('超過 10 分鐘沒有聲音，已自動停止。');}},5000);
+}
+function stop(){
+  const id=run;running=false;clearInterval(idle);
+  if(rec){rec.onend=rec.onresult=rec.onerror=null;try{rec.stop();}catch{}rec=null;}
+  const t=L.zh.tmp;for(const k in L)L[k].tmp='';if(t)finalZh(t,id);
+  $('go').textContent='開始';$('go').classList.remove('on');$('ko').disabled=false;
+  msg('已停止。');render();
+}
+$('go').onclick=()=>running?stop():start();
+
+/* 畫面 */
+$('ko').checked=store.get('ko','')==='1';$('size').value=store.get('size','34');
+function view(){$('r-zh').hidden=!$('zh').checked;$('r-ko').hidden=!$('ko').checked;for(const d of [document,pip&&pip.document])d&&d.documentElement.style.setProperty('--fs',$('size').value+'px');store.set('ko',$('ko').checked?'1':'');store.set('size',$('size').value);}
+for(const i of ['ko','zh','size'])$(i).onchange=view;view();
+$('gloss').oninput=()=>store.set('gloss',$('gloss').value);
+$('clear').onclick=()=>{if(!running)run++;reset();$('score').textContent='';render();};
+$('copy').onclick=async()=>{
+  const t=[['zh','【中文】'],['en','【英文】'],['ko','【韓文】']].filter(([k])=>L[k].done.length).map(([k,n])=>n+'\n'+L[k].done.join('\n')).join('\n\n');
+  if(!t){msg('還沒有文字可以複製。');return;}
+  try{await navigator.clipboard.writeText(t);msg('已複製，可以直接貼上。');}catch{msg('複製失敗，請再按一次。',true);}
+};
+
+/* 浮動字幕：永遠在最上層的小視窗，可以疊在簡報上 */
+$('pip').onclick=async()=>{
+  if(pip){pip.close();return;}
+  if(!('documentPictureInPicture' in self)){msg('這個瀏覽器不支援浮動視窗，請用電腦版 Chrome。',true);return;}
+  try{
+    const cap=$('cap'),w=await documentPictureInPicture.requestWindow({width:1000,height:320});
+    for(const s of document.querySelectorAll('style'))w.document.head.append(w.document.importNode(s,true));
+    w.document.title='即時字幕';w.document.body.append(cap);pip=w;view();render();$('pip').textContent='收回字幕';
+    w.addEventListener('pagehide',()=>{document.getElementById('stage').append(cap);pip=null;view();render();$('pip').textContent='浮動字幕';});
+  }catch{msg('浮動視窗沒有開啟，請再按一次。',true);}
+};
+
+/* 評分：阿拉伯數字先換成國字，標點不算 */
+function num(n){n=+n;if(n>99999)return String(n);const d='零一二三四五六七八九',u=['','十','百','千','萬'],a=String(n).split('').map(Number);let s='',z=false;
+  a.forEach((x,i)=>{const p=a.length-1-i;if(!x){z=true;return;}if(z&&s)s+='零';z=false;s+=((x===2&&p>=2)?'兩':d[x])+u[p];});return (s||'零').replace(/^一十/,'十');}
+const norm=t=>t.replace(/(\d),(?=\d{3})/g,'$1').replace(/\d+/g,num).replace(/二千/g,'兩千').replace(/臺/g,'台').replace(/[^\p{Script=Han}a-zA-Z]/gu,'').toLowerCase();
+function dist(a,b){let p=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]?1:0));p=c;}return p[b.length];}
+$('grade').onclick=()=>{
+  const h=norm(L.zh.done.join('')),r=norm(SCRIPT);
+  if(!h){$('score').textContent='還沒有中文結果，請先唸一次試講稿。';return;}
+  const e=dist([...r],[...h]),hit=TERMS.filter(t=>h.includes(norm(t))),miss=TERMS.filter(t=>!hit.includes(t));
+  $('score').textContent=`錯字率 ${(e/r.length*100).toFixed(1)}%：${r.length} 個字錯 ${e} 個，漏字和多字也算。\n術語 ${TERMS.length} 個對 ${hit.length} 個${miss.length?'，沒對的是：'+miss.join('、'):''}。`;
+};
+}
+</script>
+</body>
+</html>
