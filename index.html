@@ -33,6 +33,7 @@ details{padding:12px 18px;border-top:1px solid var(--line)}
 summary{font-weight:600;min-height:32px}
 #script{font-size:21px;line-height:1.9;max-width:46em}
 #score{white-space:pre-line}
+input[type=password]{font:inherit;font-size:16px;min-height:44px;width:100%;max-width:22em;padding:0 12px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}
 textarea{width:100%;min-height:170px;resize:vertical}
 .hint{color:var(--dim)}
 [hidden]{display:none!important}
@@ -50,8 +51,8 @@ textarea{width:100%;min-height:170px;resize:vertical}
   <button id="copy">複製全部文字</button>
   <button id="clear">清除</button>
 </header>
-<p id="msg" role="status">請用電腦版 Chrome 開啟。按「開始」，允許麥克風後就可以講話。</p>
-<p class="hint" id="note">測試版。語音由 Chrome 內建功能辨識，聲音通常會送到 Google；這個網頁本身不會儲存聲音或文字。請不要說出個人資料。</p>
+<p id="msg" role="status">按「開始」，允許麥克風後就可以講話。</p>
+<p class="hint" id="note">測試版。語音由瀏覽器內建功能辨識，聲音通常會送到 Google（iPhone 是 Apple）；這個網頁本身不會儲存聲音或文字。請不要說出個人資料。</p>
 <div id="stage">
 <main id="cap">
   <section id="r-zh"><h2>中文</h2><div class="txt" id="t-zh"></div></section>
@@ -65,6 +66,11 @@ textarea{width:100%;min-height:170px;resize:vertical}
   <p><button id="grade">幫這次結果評分</button> <span class="hint">先按「清除」，唸完整段，按「停止」後再評分。</span></p>
   <p id="score" role="status"></p>
 </details>
+<details id="cloudbox">
+  <summary>雲端翻譯（手機請用這個）</summary>
+  <p class="hint">輸入通行碼後，翻譯會改用雲端的 Gemma，手機和電腦都能用。講話的文字會送到 Cloudflare。清空就改回 Chrome 內建翻譯。</p>
+  <p><input type="password" id="code" aria-label="通行碼" placeholder="通行碼" autocomplete="off"></p>
+</details>
 <details>
   <summary>術語表</summary>
   <p class="hint">一行一個：中文=英文=韓文。常聽錯的字可以寫：錯字&gt;正字。改完後重新按「開始」才會生效。韓文是暫譯，正式使用前請懂韓文的人確認。</p>
@@ -76,6 +82,8 @@ textarea{width:100%;min-height:170px;resize:vertical}
 let pip=null;
 const $=id=>document.getElementById(id)||(pip&&pip.document.getElementById(id));
 const store={get(k,d){try{return localStorage.getItem(k)??d}catch{return d}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+/* Cloudflare Worker 的網址，留空就不使用雲端翻譯 */
+const CLOUD='https://classroom-captions-translate.hsutl-99b.workers.dev/';
 const SCRIPT='各位同學好，歡迎來到佛光大學。今天我們要介紹低軌衛星通訊。低軌衛星的高度大約在五百到兩千公里，跟同步衛星比起來，傳輸延遲比較低。不過因為衛星移動速度很快，地面站必須不斷切換訊號，這個過程叫做「換手」。下禮拜三之前，請把作業上傳到數位學習平台，遲交的話會扣十分。';
 const TERMS=['佛光大學','低軌衛星','同步衛星','傳輸延遲','地面站','換手','兩千公里','數位學習平台'];
 const GLOSS=`佛光大學=Fo Guang University=불광대학교
@@ -116,7 +124,20 @@ function loadGloss(){
 const fix=t=>fixes.reduce((s,[a,b])=>s.split(a).join(b),t);
 const preTerm=(t,to)=>terms.reduce((s,x)=>x[to]?s.split(x.zh).join(' '+x[to]+' '):s,t).trim();
 
-/* 翻譯 */
+/* 翻譯：有填通行碼就用雲端，否則用 Chrome 內建 */
+const cloudOn=()=>!!(CLOUD&&$('code').value.trim());
+const WHY={passcode:'通行碼不對，請到「雲端翻譯」重新輸入。',quota:'今天的雲端免費額度用完了，早上 8 點恢復。',setup:'雲端後端還沒設定完成，請檢查 AI 綁定和 PASSCODE。'};
+async function cloud(src,to){
+  const i=L.zh.done.lastIndexOf(src),ctx=i>0?L.zh.done.slice(Math.max(0,i-2),i).join('\n').slice(-300):'';
+  let res,j={};
+  try{
+    res=await fetch(CLOUD,{method:'POST',headers:{'content-type':'application/json','x-passcode':encodeURIComponent($('code').value.trim())},
+      body:JSON.stringify({text:src,to,context:ctx,terms:terms.filter(x=>x[to]&&src.includes(x.zh)).slice(0,20).map(x=>[x.zh,x[to]])}),signal:AbortSignal.timeout(15000)});
+    j=await res.json();
+  }catch{}
+  if(j.text)return j.text;
+  throw Object.assign(new Error('cloud'),{why:WHY[j.error]||'這一句雲端翻譯失敗，下一句會再試。',skip:!WHY[j.error]});
+}
 let running=false,run=0,rec=null,lastHeard=0,lastTmp=0,idle=0;
 const tr={},busy={},queue={en:[],ko:[]},pend={en:null,ko:null};
 const wanted=()=>$('ko').checked?['en','ko']:['en'];
@@ -133,14 +154,19 @@ async function pump(to,id){
     while(id===run&&(queue[to].length||pend[to]!==null)){
       const final=queue[to].length>0,src=final?queue[to].shift():pend[to];
       if(!final)pend[to]=null;
-      const out=await (await translator(to)).translate(preTerm(src,to));
+      let out;
+      if(cloudOn()){
+        if(!final)continue; /* 還沒講完的句子不送雲端，省額度 */
+        try{out=await cloud(src,to);if(id===run&&running&&$('msg').className==='bad')msg('聆聽中，有收到聲音。');}catch(e){if(!e.skip)throw e;if(id===run)msg(e.why,true);out='…';}
+      }else out=await (await translator(to)).translate(preTerm(src,to));
       if(id!==run)break;
       if(final){L[to].done.push(out);L[to].tmp='';}else if(!queue[to].length&&L.zh.tmp)L[to].tmp=out;
       render();
     }
   }catch(e){
     queue[to]=[];pend[to]=null;
-    msg('自動翻譯不能用，只顯示中文。請改用電腦版 Chrome，並更新到最新版。',true);
+    msg(e.why||(CLOUD?'這個瀏覽器沒有內建翻譯。請打開下面的「雲端翻譯」，輸入通行碼。':'自動翻譯不能用，只顯示中文。請改用電腦版 Chrome，並更新到最新版。'),true);
+    if(CLOUD&&!cloudOn())$('cloudbox').open=true;
   }finally{busy[to]=false;if(id===run&&queue[to].length)pump(to,id);}
 }
 function finalZh(t,id){
@@ -185,7 +211,7 @@ function start(){
   for(const k in L)L[k].tmp='';for(const k of ['en','ko']){queue[k]=[];pend[k]=null;}
   $('go').textContent='停止';$('go').classList.add('on');$('ko').disabled=true;
   msg('正在啟動…');
-  wanted().forEach(k=>translator(k).catch(()=>{})); /* 語言包只能在按下按鈕時開始下載 */
+  if(!cloudOn())wanted().forEach(k=>translator(k).catch(()=>{})); /* 語言包只能在按下按鈕時開始下載 */
   listen(id);
   clearInterval(idle);idle=setInterval(()=>{if(running&&Date.now()-lastHeard>600000){stop();msg('超過 10 分鐘沒有聲音，已自動停止。');}},5000);
 }
@@ -202,6 +228,7 @@ $('go').onclick=()=>running?stop():start();
 $('ko').checked=store.get('ko','')==='1';$('size').value=store.get('size','34');
 function view(){$('r-zh').hidden=!$('zh').checked;$('r-ko').hidden=!$('ko').checked;for(const d of [document,pip&&pip.document])d&&d.documentElement.style.setProperty('--fs',$('size').value+'px');store.set('ko',$('ko').checked?'1':'');store.set('size',$('size').value);}
 for(const i of ['ko','zh','size'])$(i).onchange=view;view();
+$('cloudbox').hidden=!CLOUD;$('code').value=store.get('code','');$('code').oninput=()=>store.set('code',$('code').value.trim());
 $('gloss').oninput=()=>store.set('gloss',$('gloss').value);
 $('clear').onclick=()=>{if(!running)run++;reset();$('score').textContent='';render();};
 $('copy').onclick=async()=>{
